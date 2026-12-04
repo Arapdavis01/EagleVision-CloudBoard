@@ -9,6 +9,34 @@ const loginSessionService = require('../services/loginSessionService');
 // Lower bcrypt cost for faster logins (still secure with rate limiting)
 const BCRYPT_COST = 8;
 
+// ---------- QR PIN protection ----------
+// The PIN is 6 digits (1,000,000 combinations) and the approve call is public,
+// so guessing must be made impractical:
+//   * 3 wrong PINs cancel that QR session (the attacker needs a fresh one)
+//   * 10 wrong PINs in an hour lock QR approval completely (password login still works)
+// Counts live in memory and reset when the server restarts.
+const PIN_MAX_FAILS_PER_SESSION = 3;
+const PIN_LOCK_MAX_FAILS = 10;
+const PIN_LOCK_WINDOW_MS = 60 * 60 * 1000;
+const sessionPinFails = new Map();   // session token -> wrong PINs so far
+let recentPinFails = [];             // timestamps of wrong PINs, any session
+
+const pruneRecentPinFails = () => {
+  const cutoff = Date.now() - PIN_LOCK_WINDOW_MS;
+  recentPinFails = recentPinFails.filter((t) => t > cutoff);
+};
+
+// Compare two strings without leaking, through timing, how much matched
+const safeEqual = (a, b) => {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+
+// Compared against when the e-mail is unknown, so "no such user" takes as long
+// as "wrong password" and cannot be used to discover which e-mails exist.
+const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), BCRYPT_COST);
+
 // ==================== EMAIL / PASSWORD LOGIN ====================
 
 exports.login = async (req, res) => {
@@ -16,6 +44,9 @@ exports.login = async (req, res) => {
 
   if (!email || !password) {
     return res.status(400).json({ error: 'Email and password are required.' });
+  }
+  if (typeof email !== 'string' || typeof password !== 'string' || email.length > 254 || password.length > 200) {
+    return res.status(400).json({ error: 'Invalid credentials' });
   }
 
   const startTime = Date.now();
@@ -30,6 +61,7 @@ exports.login = async (req, res) => {
     const dbTime = Date.now() - startTime;
 
     if (rows.length === 0) {
+      await bcrypt.compare(password, DUMMY_HASH);   // same delay as a real check
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
@@ -191,6 +223,17 @@ exports.approveLoginSession = async (req, res) => {
   if (!pin) {
     return res.status(400).json({ error: 'PIN is required.' });
   }
+  if (typeof pin !== 'string' || !/^\d{6}$/.test(pin)) {
+    return res.status(400).json({ error: 'The PIN must be exactly 6 digits.' });
+  }
+
+  // Locked after too many wrong PINs, whichever QR session they came from
+  pruneRecentPinFails();
+  if (recentPinFails.length >= PIN_LOCK_MAX_FAILS) {
+    return res.status(429).json({
+      error: 'QR approval is locked for a while after too many wrong PINs. Use your e-mail and password instead.',
+    });
+  }
 
   try {
     const session = await loginSessionService.getSessionByToken(token);
@@ -200,6 +243,7 @@ exports.approveLoginSession = async (req, res) => {
     }
 
     if (new Date(session.expires_at) < new Date()) {
+      sessionPinFails.delete(token);
       await loginSessionService.markSessionExpired(token);
       return res.status(400).json({ error: 'Session expired' });
     }
@@ -226,7 +270,7 @@ exports.approveLoginSession = async (req, res) => {
       pinValid = await bcrypt.compare(pin, admin.login_pin);
     } else {
       // Plaintext PIN (legacy)
-      pinValid = pin === admin.login_pin;
+      pinValid = safeEqual(pin, admin.login_pin || '');
 
       // Auto-upgrade: hash the plaintext PIN for future logins
       if (pinValid) {
@@ -241,10 +285,21 @@ exports.approveLoginSession = async (req, res) => {
     }
 
     if (!pinValid) {
+      recentPinFails.push(Date.now());
+      const fails = (sessionPinFails.get(token) || 0) + 1;
+
+      if (fails >= PIN_MAX_FAILS_PER_SESSION) {
+        sessionPinFails.delete(token);
+        await loginSessionService.markSessionExpired(token);
+        return res.status(401).json({ error: 'Invalid PIN. This QR code has been cancelled, so please start again.' });
+      }
+
+      sessionPinFails.set(token, fails);
       return res.status(401).json({ error: 'Invalid PIN' });
     }
 
     // Approve session with this admin's ID
+    sessionPinFails.delete(token);
     await loginSessionService.approveSession(token, admin.id);
     res.json({ message: 'Login approved' });
   } catch (err) {
