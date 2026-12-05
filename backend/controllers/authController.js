@@ -165,6 +165,8 @@ exports.verifyTwoFactor = async (req, res) => {
   }
 };
 
+// NOTE: 'wrong code / wrong current password' replies are 400, never 401. The dashboard treats 401 as
+// "your login expired" and signs the person out, which must not happen when they only mistype.
 // ==================== SET UP THE AUTHENTICATOR ====================
 // Allowed with either a normal login or a "setup_token" (first sign-in when 2-step is required).
 async function whoIsSettingUp(req) {
@@ -195,7 +197,7 @@ exports.confirmTwoFactorSetup = async (req, res) => {
     if (!a.totp_secret) return res.status(400).json({ error: 'Start the set-up first.' });
     if (isLocked(a)) return res.status(429).json({ error: 'Paused for 15 minutes after too many wrong attempts.' });
     const step = totp.verifyTotp(totp.decryptSecret(a.totp_secret), req.body.code);
-    if (step === null) { await recordFailure(a); return res.status(401).json({ error: 'That code is not right. Check the time on your phone and try the newest code.' }); }
+    if (step === null) { await recordFailure(a); return res.status(400).json({ error: 'That code is not right. Check the time on your phone and try the newest code.' }); }
     const codes = totp.generateBackupCodes(8);
     await pool.query('UPDATE admins SET totp_enabled = TRUE, totp_last_step = $2, backup_codes = $3::jsonb WHERE id = $1', [a.id, step, JSON.stringify(codes.hashes)]);
     audit(a.id, 'TWO_FACTOR_ON', 'Authenticator app enabled');
@@ -213,7 +215,7 @@ exports.regenerateBackupCodes = async (req, res) => {
     if (!a || !a.totp_enabled) return res.status(400).json({ error: 'Turn on two-step verification first.' });
     const okPw = typeof req.body.password === 'string' && await bcrypt.compare(req.body.password, a.password_hash);
     const step = totp.verifyTotp(totp.decryptSecret(a.totp_secret), req.body.code, { lastStep: a.totp_last_step });
-    if (!okPw || step === null) { await recordFailure(a); return res.status(401).json({ error: 'Password or code is not right.' }); }
+    if (!okPw || step === null) { await recordFailure(a); return res.status(400).json({ error: 'Password or code is not right.' }); }
     const codes = totp.generateBackupCodes(8);
     await pool.query('UPDATE admins SET backup_codes = $2::jsonb, totp_last_step = $3 WHERE id = $1', [a.id, JSON.stringify(codes.hashes), step]);
     audit(a.id, 'BACKUP_CODES_RENEWED', 'New backup codes made');
@@ -255,7 +257,7 @@ exports.changePassword = async (req, res) => {
   if (problem) return res.status(400).json({ error: problem });
   try {
     const a = await getAdmin(req.adminId);
-    if (typeof cur !== 'string' || !(await bcrypt.compare(cur, a.password_hash))) return res.status(401).json({ error: 'Your current password is not right.' });
+    if (typeof cur !== 'string' || !(await bcrypt.compare(cur, a.password_hash))) return res.status(400).json({ error: 'Your current password is not right.' });
     if (cur === next) return res.status(400).json({ error: 'Choose a different password.' });
     const hash = await bcrypt.hash(next, BCRYPT_COST);
     // token_version + 1 signs every other device out
