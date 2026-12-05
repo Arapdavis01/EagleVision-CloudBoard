@@ -47,7 +47,6 @@ const CLIENT_TIMEOUT_MS     = 10_000;   // terminate clients that miss pongs
 const DEFAULT_ORIGINS = [
   'https://qoechtechnologies.co.ke',
   'https://www.qoechtechnologies.co.ke',
-  'https://eaglevision-cloudboard.onrender.com',
 ];
 
 function getAllowedOrigins() {
@@ -88,12 +87,6 @@ function isOriginAllowed(origin) {
 
   const allowed = getAllowedOrigins();
   if (allowed.includes(origin)) return true;
-
-  // Render preview URLs: *.onrender.com
-  try {
-    const host = new URL(origin).hostname;
-    if (host.endsWith('.onrender.com')) return true;
-  } catch (_) { /* invalid URL */ }
 
   return false;
 }
