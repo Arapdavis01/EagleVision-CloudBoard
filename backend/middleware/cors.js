@@ -11,8 +11,6 @@
 //
 // Notes:
 //   • `maxAge: 86400` caches preflight for 24h — halves non-GET API calls
-//   • Render preview URLs (*.onrender.com) matching the main service
-//     are auto-allowed
 //   • If NODE_ENV is missing, we default to PRODUCTION behavior
 //     (fail-safe: never silently allow any origin with credentials)
 // ============================================================
@@ -31,10 +29,7 @@ const HARDCODED_ORIGINS = [
   'http://127.0.0.1:3000',
   'http://127.0.0.1:5500',
 
-  // ---------- EagleVision dashboard (production) ----------
-  'https://eaglevision-cloudboard.onrender.com',
-
-  // ---------- Qoech Technologies website (public) ----------
+  // ---------- Qoech Technologies website + dashboard (/system/) ----------
   'https://qoechtechnologies.co.ke',
   'https://www.qoechtechnologies.co.ke',
 
@@ -53,17 +48,6 @@ const envOrigins = (process.env.ALLOWED_ORIGINS || '')
   .filter(Boolean);
 
 const allowedOrigins = envOrigins.length > 0 ? envOrigins : HARDCODED_ORIGINS;
-
-
-// ============================================================
-// 2. RENDER PREVIEW PATTERN
-// ============================================================
-// Matches preview deployments of the EagleVision service:
-//   https://eaglevision-cloudboard-pr-42.onrender.com
-//   https://eaglevision-cloudboard-xyz.onrender.com
-// But NOT unrelated *.onrender.com apps.
-const RENDER_PREVIEW_PATTERN =
-  /^https:\/\/eaglevision-cloudboard[a-z0-9-]*\.onrender\.com$/;
 
 
 // ============================================================
@@ -90,11 +74,6 @@ module.exports = cors({
 
     // ----- Exact whitelist match -----
     if (allowedOrigins.includes(origin)) {
-      return callback(null, true);
-    }
-
-    // ----- Render preview deployments -----
-    if (RENDER_PREVIEW_PATTERN.test(origin)) {
       return callback(null, true);
     }
 
