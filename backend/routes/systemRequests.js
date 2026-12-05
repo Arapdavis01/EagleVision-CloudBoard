@@ -4,6 +4,7 @@ const auth = require('../middleware/authMiddleware');
 
 // ============================================================
 // ADMIN ROUTES — All require authentication
+// (server.js also applies authorize('requests') to this whole router)
 // ============================================================
 router.use(auth);
 
@@ -13,6 +14,10 @@ router.get('/stats', ctrl.getStats);
 // List & detail
 router.get('/', ctrl.getAllRequests);
 router.get('/:id', ctrl.getRequest);
+
+// Client messages (follow-up thread)
+router.get('/:id/messages', ctrl.getMessages);
+router.post('/:id/messages', ctrl.postMessage);
 
 // Update fields
 router.put('/:id', ctrl.updateRequest);

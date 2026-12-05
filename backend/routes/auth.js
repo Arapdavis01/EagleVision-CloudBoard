@@ -2,24 +2,30 @@ const router = require('express').Router();
 const ctrl = require('../controllers/authController');
 const authMiddleware = require('../middleware/authMiddleware');
 const {
-  loginLimiter,
-  qrSessionLimiter,
-  qrStatusLimiter,
-  qrApproveLimiter,
+  loginLimiter, mfaLimiter, passwordLimiter,
+  qrSessionLimiter, qrStatusLimiter, qrApproveLimiter, qrInfoLimiter,
 } = require('../middleware/rateLimiter');
 
-// ==================== EMAIL / PASSWORD LOGIN ====================
-// Rate-limited to prevent brute-force attacks (10 attempts per 15 min)
-router.post('/login', loginLimiter, ctrl.login);
+// ---------- sign in ----------
+router.post('/login', loginLimiter, ctrl.login);                       // step 1: who + password
+router.post('/2fa/verify', mfaLimiter, ctrl.verifyTwoFactor);          // step 2: authenticator / backup code
 
-// ==================== QR CODE LOGIN ====================
-// Every one of these is public, so every one is rate-limited.
-router.post('/qr/session', qrSessionLimiter, ctrl.generateLoginSession);                 // start QR session
-router.get('/qr/session/:token/status', qrStatusLimiter, ctrl.checkLoginSessionStatus); // laptop polls this
-router.post('/qr/session/:token/approve', qrApproveLimiter, ctrl.approveLoginSession);   // phone approves with PIN
+// ---------- authenticator set-up (normal login OR the setup_token from step 1) ----------
+const optionalAuth = (req, res, next) => (req.body && req.body.setup_token ? next() : authMiddleware(req, res, next));
+router.post('/2fa/setup', mfaLimiter, optionalAuth, ctrl.startTwoFactorSetup);
+router.post('/2fa/enable', mfaLimiter, optionalAuth, ctrl.confirmTwoFactorSetup);
+router.post('/2fa/backup-codes', mfaLimiter, authMiddleware, ctrl.regenerateBackupCodes);
 
-// ==================== LOGOUT & SESSION ====================
+// ---------- QR sign-in ----------
+router.post('/qr/session', qrSessionLimiter, ctrl.generateLoginSession);                          // laptop starts
+router.get('/qr/session/:token/status', qrStatusLimiter, ctrl.checkLoginSessionStatus);           // laptop polls
+router.get('/qr/session/:token/info', qrInfoLimiter, authMiddleware, ctrl.getLoginSessionInfo);   // phone (signed in)
+router.post('/qr/session/:token/approve', qrApproveLimiter, authMiddleware, ctrl.approveLoginSession); // phone (signed in)
+
+// ---------- me ----------
 router.post('/logout', authMiddleware, ctrl.logout);
 router.get('/session', authMiddleware, ctrl.checkSession);
+router.put('/profile', authMiddleware, ctrl.updateProfile);
+router.post('/password', passwordLimiter, authMiddleware, ctrl.changePassword);
 
 module.exports = router;

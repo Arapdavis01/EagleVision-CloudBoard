@@ -24,4 +24,13 @@ exports.qrStatusLimiter = make(15 * 60 * 1000, 300, 'Too many requests. Please s
 
 // PIN guesses on the phone. The 6-digit PIN has only 1,000,000 possibilities,
 // so this must stay tight (the controller adds its own lock on top).
-exports.qrApproveLimiter = make(15 * 60 * 1000, 10, 'Too many PIN attempts. Please try again in 15 minutes.');
+exports.qrApproveLimiter = make(15 * 60 * 1000, 20, 'Too many attempts. Please try again in 15 minutes.');
+// ---------- two-step verification ----------
+// 6-digit codes: tight limit, plus a per-account lock in the controller.
+exports.mfaLimiter = make(15 * 60 * 1000, 15, 'Too many verification attempts. Please try again in 15 minutes.');
+
+// QR approval from a signed-in phone (the 4-digit match code)
+exports.qrInfoLimiter = make(15 * 60 * 1000, 60, 'Too many requests. Please slow down.');
+
+// Password changes
+exports.passwordLimiter = make(15 * 60 * 1000, 10, 'Too many attempts. Please try again later.');

@@ -37,6 +37,9 @@ const servicePlanRoutes     = require('./routes/servicePlans');
 const systemRequestRoutes   = require('./routes/systemRequests');
 const publicRequestRoutes   = require('./routes/publicRequests');
 const monitoringRoutes      = require('./routes/monitoring');
+const userRoutes            = require('./routes/users');
+const authMiddleware        = require('./middleware/authMiddleware');
+const { authorize }         = authMiddleware;
 
 const app  = express();
 const PORT = process.env.PORT || 5000;
@@ -119,18 +122,21 @@ if (!IS_PROD) {
 // ============================================================
 // 7. ROUTES
 // ============================================================
+// Every protected area: signed in (authMiddleware) + role allowed (authorize).
+// The role table lives in config/roles.js.
 app.use('/api/auth',            authRoutes);
-app.use('/api/projects',        projectRoutes);
-app.use('/api/finance',         financeRoutes);
-app.use('/api/dashboard',       dashboardRoutes);
-app.use('/api/alerts',          alertRoutes);
-app.use('/api/uptime',          uptimeRoutes);
-app.use('/api/public',          publicRoutes);
-app.use('/api/upload',          uploadRoutes);
-app.use('/api/service-plans',   servicePlanRoutes);
-app.use('/api/system-requests', systemRequestRoutes);
-app.use('/api/public',          publicRequestRoutes);
-app.use('/api/monitoring',      monitoringRoutes);
+app.use('/api/users',           userRoutes);                                              // owner only (inside the router)
+app.use('/api/projects',        authMiddleware, authorize('projects'),     projectRoutes);
+app.use('/api/finance',         authMiddleware, authorize('finance'),      financeRoutes);
+app.use('/api/dashboard',       authMiddleware, authorize('dashboard'),    dashboardRoutes);
+app.use('/api/alerts',          authMiddleware, authorize('alerts'),       alertRoutes);
+app.use('/api/uptime',          authMiddleware, authorize('uptime'),       uptimeRoutes);
+app.use('/api/public',          publicRoutes);                                            // public
+app.use('/api/upload',          authMiddleware, authorize('upload'),       uploadRoutes);
+app.use('/api/service-plans',   authMiddleware, authorize('servicePlans'), servicePlanRoutes);
+app.use('/api/system-requests', authMiddleware, authorize('requests'),     systemRequestRoutes);
+app.use('/api/public',          publicRequestRoutes);                                     // public (website forms)
+app.use('/api/monitoring',      authMiddleware, authorize('monitoring'),   monitoringRoutes);   // was open to the internet
 
 // Health check — kept minimal (used by Render + frontend warm-up)
 app.get('/health', (req, res) => res.status(200).send('OK'));
