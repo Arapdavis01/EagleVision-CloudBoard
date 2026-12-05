@@ -300,10 +300,19 @@ exports.checkLoginSessionStatus = async (req, res) => {
     if (!claim.rowCount) return res.json({ status: 'used' });
     const admin = await getAdmin(claim.rows[0].admin_id);
     if (!admin || !admin.is_active) return res.json({ status: 'expired' });
+    // The phone approving is "something you have"; the authenticator code is still required on the computer,
+    // exactly like a password login. The laptop receives a short step token, never a session, at this point.
+    if (admin.totp_enabled) {
+      audit(admin.id, 'QR_APPROVED_LOGIN', 'QR approved - waiting for authenticator code');
+      return res.json({ status: 'approved', step: 'totp', mfa_token: signStep(admin, 'verify', '5m'), email: admin.email });
+    }
+    if (requireTwoFactor) {
+      return res.json({ status: 'approved', step: 'setup', setup_token: signStep(admin, 'setup', '15m'), email: admin.email });
+    }
     audit(admin.id, 'LOGIN', 'QR login approved from a signed-in device');
     const jwtToken = signSession(admin);
     res.cookie('token', jwtToken, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', maxAge: 2 * 60 * 60 * 1000 });
-    return res.json({ status: 'approved', token: jwtToken, email: admin.email, user: publicUser(admin) });
+    return res.json({ status: 'approved', step: 'done', token: jwtToken, email: admin.email, user: publicUser(admin) });
   } catch (err) { console.error(err); return res.status(500).json({ error: 'Server error' }); }
 };
 
@@ -317,6 +326,7 @@ exports.getLoginSessionInfo = async (req, res) => {
   } catch (err) { console.error(err); return res.status(500).json({ error: 'Server error' }); }
 };
 
+// NOTE: wrong-number replies are 400 (not 401) so the dashboard does not mistake them for an expired login.
 // Phone: approve by typing the 4-digit number that the laptop shows (signed-in only)
 exports.approveLoginSession = async (req, res) => {
   if (!req.adminId) return res.status(401).json({ error: 'Authentication required' });   // belt and braces: the route also requires login
@@ -334,10 +344,10 @@ exports.approveLoginSession = async (req, res) => {
       if (n >= QR_MAX_WRONG) {
         wrongCodes.delete(token); await loginSessionService.markSessionExpired(token);
         audit(req.adminId, 'QR_REFUSED', 'Wrong match code - QR cancelled');
-        return res.status(401).json({ error: 'Wrong number. This QR code was cancelled, so start again on the computer.' });
+        return res.status(400).json({ error: 'Wrong number. This QR code was cancelled, so start again on the computer.' });
       }
       wrongCodes.set(token, n);
-      return res.status(401).json({ error: 'That number does not match the one on the computer.' });
+      return res.status(400).json({ error: 'That number does not match the one on the computer.' });
     }
     wrongCodes.delete(token);
     const upd = await pool.query(`UPDATE login_sessions SET status = 'approved', admin_id = $2 WHERE session_token = $1 AND status = 'pending'`, [token, req.adminId]);
